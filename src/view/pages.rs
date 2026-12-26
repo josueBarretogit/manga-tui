@@ -1,7 +1,9 @@
 use strum_macros::{Display, EnumCount, EnumIter, FromRepr};
 
+pub mod cbz_reader;
 pub mod feed;
 pub mod home;
+pub mod library;
 pub mod manga;
 pub mod reader;
 pub mod search;
@@ -14,4 +16,6 @@ pub enum SelectedPage {
     Home,
     Search,
     Feed,
+    Library,
+    CbzReaderTab,
 }

@@ -258,6 +258,27 @@ impl ConfigParam for DefaultMangaProvider {
 }
 
 #[derive(Debug, Default)]
+struct DownloadsDirParam;
+
+impl ConfigParam for DownloadsDirParam {
+    fn name(&self) -> &'static str {
+        "downloads_dir"
+    }
+
+    fn comments(&self) -> &'static str {
+        "Directory where downloaded manga (.cbz files) are stored and read from\n# leave it as an empty string \"\" to use the default `mangaDownloads` directory inside the manga-tui data directory\n# supports paths starting with `~` for your home directory, example: \"~/comics\""
+    }
+
+    fn values(&self) -> &'static str {
+        "path"
+    }
+
+    fn defaults(&self) -> &'static str {
+        r#""""#
+    }
+}
+
+#[derive(Debug, Default)]
 struct AnilistClientId;
 
 impl ConfigParam for AnilistClientId {
@@ -336,6 +357,7 @@ fn config_params() -> Vec<Box<dyn ConfigParam>> {
         Box::new(CheckNewUpdates),
         Box::new(DefaultMangaProvider),
         Box::new(TrackReadingHistory),
+        Box::new(DownloadsDirParam),
     ]
 }
 
@@ -550,6 +572,10 @@ pub struct MangaTuiConfig {
     pub default_manga_provider: MangaProviders,
     /// Wether or not to use services like anilist to track reading history
     pub track_reading_history: bool,
+    /// Directory where downloaded manga (.cbz files) are stored. Empty means the default
+    /// `mangaDownloads` directory inside the manga-tui data directory.
+    #[serde(default)]
+    pub downloads_dir: String,
     /// Anilist configuration.
     pub anilist: AnilistConfig,
 }
@@ -585,9 +611,31 @@ impl Default for MangaTuiConfig {
             track_reading_when_download: false,
             track_reading_history: true,
             default_manga_provider: MangaProviders::default(),
+            downloads_dir: String::new(),
             anilist: AnilistConfig::default(),
         }
     }
+}
+
+/// Expands a leading `~` in a path to the user's home directory.
+fn expand_tilde(path: &Path) -> PathBuf {
+    let Some(raw_path) = path.to_str() else {
+        return path.to_path_buf();
+    };
+
+    let home_directory = || directories::BaseDirs::new().map(|dirs| dirs.home_dir().to_path_buf());
+
+    if raw_path == "~" {
+        return home_directory().unwrap_or_else(|| path.to_path_buf());
+    }
+
+    if let Some(rest) = raw_path.strip_prefix("~/").or_else(|| raw_path.strip_prefix("~\\"))
+        && let Some(home) = home_directory()
+    {
+        return home.join(rest);
+    }
+
+    path.to_path_buf()
 }
 
 impl MangaTuiConfig {
@@ -607,6 +655,20 @@ impl MangaTuiConfig {
     /// Parses the configuration from a string.
     fn from_str(raw_file: &str) -> Result<Self, Box<dyn Error>> {
         Ok(toml::from_str(raw_file)?)
+    }
+
+    /// Returns the directory where downloaded manga files live.
+    ///
+    /// When `downloads_dir` is empty (the default), the `mangaDownloads` directory inside the
+    /// manga-tui data directory is used. A leading `~` is expanded to the user's home directory.
+    pub fn downloads_directory(&self) -> PathBuf {
+        let configured = self.downloads_dir.trim();
+
+        if configured.is_empty() {
+            return crate::backend::AppDirectories::MangaDownloads.get_full_path();
+        }
+
+        expand_tilde(Path::new(configured))
     }
 
     /// Returns Anilist credentials if both client_id and access_token are set, meaning the user
@@ -792,7 +854,7 @@ mod tests {
 
         "#;
 
-        let updated_config = config.prepend_missing_config_param(&existing_file_content)?;
+        let updated_config = config.prepend_missing_config_param(existing_file_content)?;
 
         let expected = toml::Table::from_str(&updated_config)?;
 
@@ -862,6 +924,78 @@ mod tests {
             },
             config.check_anilist_credentials().unwrap()
         );
+    }
+
+    #[test]
+    fn downloads_dir_is_written_and_parsed_in_config_file() -> Result<(), Box<dyn Error>> {
+        let config = MangaTuiConfig {
+            downloads_dir: "/tmp/my-comics".to_string(),
+            ..Default::default()
+        };
+
+        let serialized = toml::to_string(&config)?;
+
+        assert!(serialized.contains("downloads_dir = \"/tmp/my-comics\""));
+
+        let parsed = MangaTuiConfig::from_str(&serialized)?;
+
+        assert_eq!(config, parsed);
+
+        Ok(())
+    }
+
+    #[test]
+    fn downloads_dir_defaults_when_missing_from_config_file() -> Result<(), Box<dyn Error>> {
+        let serialized = toml::to_string(&MangaTuiConfig::default())?;
+        let without_downloads_dir: String = serialized
+            .lines()
+            .filter(|line| !line.starts_with("downloads_dir ="))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let parsed = MangaTuiConfig::from_str(&without_downloads_dir)?;
+
+        assert_eq!(String::new(), parsed.downloads_dir);
+
+        Ok(())
+    }
+
+    #[test]
+    fn downloads_directory_uses_default_manga_downloads_when_empty() {
+        let config = MangaTuiConfig::default();
+
+        assert_eq!(crate::backend::AppDirectories::MangaDownloads.get_full_path(), config.downloads_directory());
+
+        let config = MangaTuiConfig {
+            downloads_dir: "   ".to_string(),
+            ..Default::default()
+        };
+
+        assert_eq!(crate::backend::AppDirectories::MangaDownloads.get_full_path(), config.downloads_directory());
+    }
+
+    #[test]
+    fn downloads_directory_returns_custom_path() {
+        let config = MangaTuiConfig {
+            downloads_dir: "/some/absolute/comics".to_string(),
+            ..Default::default()
+        };
+
+        assert_eq!(PathBuf::from("/some/absolute/comics"), config.downloads_directory());
+    }
+
+    #[test]
+    fn downloads_directory_expands_tilde_to_home_directory() {
+        let Some(base_dirs) = directories::BaseDirs::new() else {
+            return;
+        };
+
+        let config = MangaTuiConfig {
+            downloads_dir: "~/manga-cbz-test".to_string(),
+            ..Default::default()
+        };
+
+        assert_eq!(base_dirs.home_dir().join("manga-cbz-test"), config.downloads_directory());
     }
 
     #[test]

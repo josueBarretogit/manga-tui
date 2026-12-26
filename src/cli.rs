@@ -60,6 +60,9 @@ pub struct CliArgs {
     pub config_dir: bool,
     #[arg(short = 'p', long = "provider")]
     pub manga_provider: Option<MangaProviders>,
+    /// Start directly in the downloaded .cbz library (works offline)
+    #[arg(short = 'l', long)]
+    pub library: bool,
 }
 
 pub struct AnilistCredentialsProvided<'a> {
@@ -120,6 +123,7 @@ impl CliArgs {
             command: None,
             data_dir: false,
             manga_provider: Some(MangaProviders::default()),
+            library: false,
         }
     }
 
@@ -394,11 +398,7 @@ mod tests {
     }
     impl AnilistTokenChecker for AnilistCheckerTest {
         async fn verify_token(&self, _token: String) -> Result<bool, Box<dyn Error>> {
-            if self.invalid_token {
-                return Ok(false);
-            }
-
-            Ok(true)
+            Ok(!self.invalid_token)
         }
     }
 

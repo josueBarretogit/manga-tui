@@ -1084,7 +1084,7 @@ mod test {
     //    Ok(())
     //}
 
-    /// Internally database is used which should be mocked
+    // Internally database is used which should be mocked
     //#[test]
     //fn it_loads_chapter_on_event() {
     //    let chapter_to_load = ChapterToRead {

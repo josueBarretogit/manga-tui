@@ -11,6 +11,7 @@ use crate::config::build_config_file;
 use crate::logger::ILogger;
 
 pub mod cache;
+pub mod cbz;
 pub mod database;
 pub mod error_log;
 pub mod html_parser;

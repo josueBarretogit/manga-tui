@@ -9,6 +9,7 @@ use ratatui_image::picker::{Picker, ProtocolType};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 
+use super::cbz::CbzReadingRequest;
 use super::manga_provider::{ChapterToRead, Manga, MangaProvider};
 use super::tracker::MangaTracker;
 use crate::view::app::{App, AppState, MangaToRead};
@@ -29,6 +30,9 @@ pub enum Events {
     GoToHome,
     GoSearchPage,
     GoFeedPage,
+    GoToLibraryPage,
+    GoBackLibraryPage,
+    ReadCbzChapter(CbzReadingRequest),
     Error(String),
     ReadChapter(ChapterToRead, MangaToRead),
 }
@@ -78,8 +82,13 @@ pub async fn run_app<T: MangaProvider>(
     manga_tracker: Option<impl MangaTracker>,
     filter_state: T::FiltersHandler,
     filter_widget: T::Widget,
+    start_in_library: bool,
 ) -> Result<(), Box<dyn Error>> {
     let mut app = App::new(api_client, manga_tracker, get_picker(), filter_state, filter_widget);
+
+    if start_in_library {
+        app.global_event_tx.send(Events::GoToLibraryPage).ok();
+    }
 
     let tick_rate = std::time::Duration::from_millis(250);
 

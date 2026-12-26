@@ -9,12 +9,15 @@ use ratatui::widgets::{Block, Borders, Tabs, Widget};
 use ratatui_image::picker::Picker;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
+use self::cbz_reader::CbzReader;
 use self::feed::Feed;
 use self::home::Home;
+use self::library::LibraryPage;
 use self::manga::MangaPage;
 use self::reader::MangaReader;
 use self::search::{InputMode, SearchPage};
 use super::widgets::Component;
+use crate::backend::cbz::CbzReadingRequest;
 use crate::backend::manga_provider::{ChapterToRead, ListOfChapters, Manga, MangaProvider, MangaProviders, Pagination};
 use crate::backend::tracker::MangaTracker;
 use crate::backend::tui::{Action, Events};
@@ -52,6 +55,8 @@ where
     pub current_tab: SelectedPage,
     pub manga_page: Option<MangaPage<T, S>>,
     pub manga_reader_page: Option<MangaReader<T, S>>,
+    pub cbz_reader_page: Option<CbzReader>,
+    pub library_page: LibraryPage,
     pub search_page: SearchPage<T, S>,
     pub home_page: Home<T>,
     pub feed_page: Feed<T>,
@@ -77,6 +82,10 @@ where
             && self.current_tab == SelectedPage::ReaderTab
         {
             manga_reader.render(area, frame);
+        } else if let Some(cbz_reader) = &mut self.cbz_reader_page
+            && self.current_tab == SelectedPage::CbzReaderTab
+        {
+            cbz_reader.render(area, frame);
         } else {
             let main_layout = Layout::vertical([Constraint::Percentage(6), Constraint::Percentage(94)]);
 
@@ -106,6 +115,8 @@ where
             },
             Events::GoToHome => self.go_to_home(),
             Events::GoFeedPage => self.go_feed_page(),
+            Events::GoToLibraryPage => self.go_library_page(),
+            Events::ReadCbzChapter(request) => self.go_to_cbz_reader(request),
 
             Events::Error(message) => self.display_error_message(message),
 
@@ -115,6 +126,15 @@ where
                 {
                     manga_reader.clean_up();
                     self.current_tab = SelectedPage::MangaTab;
+                }
+            },
+            Events::GoBackLibraryPage => {
+                if self.current_tab == SelectedPage::CbzReaderTab
+                    && let Some(mut cbz_reader) = self.cbz_reader_page.take()
+                {
+                    cbz_reader.clean_up();
+                    self.current_tab = SelectedPage::Library;
+                    self.library_page.refresh();
                 }
             },
             _ => {},
@@ -152,10 +172,13 @@ where
         let which_provider = api_client.name();
 
         let provider = Arc::new(api_client);
+        let downloads_dir = MangaTuiConfig::get().downloads_directory();
 
         App {
             picker,
             current_tab: SelectedPage::default(),
+            library_page: LibraryPage::new(downloads_dir).with_global_sender(global_event_tx.clone()),
+            cbz_reader_page: None,
             search_page: SearchPage::new(
                 picker,
                 Arc::clone(&provider),
@@ -188,7 +211,7 @@ where
     }
 
     pub fn render_top_tabs(&self, area: Rect, buf: &mut Buffer) {
-        let mut titles: Vec<&str> = vec!["Home <F1>/<u>", "Search <F2>/<i>", "Feed <F3>/<o>"];
+        let mut titles: Vec<&str> = vec!["Home <F1>/<u>", "Search <F2>/<i>", "Feed <F3>/<o>", "Downloads <F4>/<d>"];
 
         let tabs_block = Block::default().borders(Borders::BOTTOM);
 
@@ -196,9 +219,10 @@ where
             SelectedPage::Home => 0,
             SelectedPage::Search => 1,
             SelectedPage::Feed => 2,
+            SelectedPage::Library => 3,
             SelectedPage::MangaTab => {
                 titles.push(" 📖 Manga page");
-                3
+                4
             },
             _ => 0,
         };
@@ -234,8 +258,9 @@ where
             SelectedPage::MangaTab => self.render_manga_page(area, frame),
             SelectedPage::Home => self.render_home_page(area, frame),
             SelectedPage::Feed => self.render_feed_page(area, frame),
-            // Reader tab should be on full screen
-            SelectedPage::ReaderTab => {},
+            SelectedPage::Library => self.library_page.render(area, frame),
+            // Reader tabs should be on full screen
+            SelectedPage::ReaderTab | SelectedPage::CbzReaderTab => {},
         }
     }
 
@@ -286,16 +311,21 @@ where
         }
 
         if self.search_page.input_mode != InputMode::Typing && !self.search_page.is_typing_filter() && !self.feed_page.is_typing() {
+            let is_full_screen_reader = matches!(self.current_tab, SelectedPage::ReaderTab | SelectedPage::CbzReaderTab);
+
             match key_event.code {
                 KeyCode::Char('c') if key_event.modifiers == KeyModifiers::CONTROL => self.quit(),
-                KeyCode::Char('u') | KeyCode::F(1) if self.current_tab != SelectedPage::ReaderTab => {
+                KeyCode::Char('u') | KeyCode::F(1) if !is_full_screen_reader => {
                     self.global_event_tx.send(Events::GoToHome).ok();
                 },
-                KeyCode::Char('i') | KeyCode::F(2) if self.current_tab != SelectedPage::ReaderTab => {
+                KeyCode::Char('i') | KeyCode::F(2) if !is_full_screen_reader => {
                     self.global_event_tx.send(Events::GoSearchPage).ok();
                 },
-                KeyCode::Char('o') | KeyCode::F(3) if self.current_tab != SelectedPage::ReaderTab => {
+                KeyCode::Char('o') | KeyCode::F(3) if !is_full_screen_reader => {
                     self.global_event_tx.send(Events::GoFeedPage).ok();
+                },
+                KeyCode::Char('d') | KeyCode::F(4) if !is_full_screen_reader => {
+                    self.global_event_tx.send(Events::GoToLibraryPage).ok();
                 },
 
                 _ => {},
@@ -304,7 +334,7 @@ where
     }
 
     fn handle_mouse_events(&mut self, mouse_event: MouseEvent) {
-        if self.current_tab == SelectedPage::ReaderTab {
+        if matches!(self.current_tab, SelectedPage::ReaderTab | SelectedPage::CbzReaderTab) {
             return;
         }
         if let MouseEventKind::Down(MouseButton::Left) = mouse_event.kind {
@@ -312,7 +342,7 @@ where
             if !self.top_tabs_area.contains(pos) {
                 return;
             }
-            let num_tabs: u16 = if self.current_tab == SelectedPage::MangaTab { 4 } else { 3 };
+            let num_tabs: u16 = if self.current_tab == SelectedPage::MangaTab { 5 } else { 4 };
             let tab_width = self.top_tabs_area.width / num_tabs;
             if tab_width == 0 {
                 return;
@@ -322,6 +352,7 @@ where
                 0 => self.global_event_tx.send(Events::GoToHome).ok(),
                 1 => self.global_event_tx.send(Events::GoSearchPage).ok(),
                 2 => self.global_event_tx.send(Events::GoFeedPage).ok(),
+                3 => self.global_event_tx.send(Events::GoToLibraryPage).ok(),
                 _ => None,
             };
         }
@@ -407,6 +438,43 @@ where
         self.current_tab = SelectedPage::Feed;
     }
 
+    fn go_library_page(&mut self) {
+        if let Some(manga_page) = self.manga_page.as_mut() {
+            manga_page.clean_up();
+            self.manga_page = None;
+        }
+
+        self.feed_page.clean_up();
+
+        if let Some(manga_reader) = self.manga_reader_page.as_mut() {
+            manga_reader.clean_up();
+            self.manga_reader_page = None;
+        }
+
+        self.current_tab = SelectedPage::Library;
+        self.library_page.refresh();
+    }
+
+    fn go_to_cbz_reader(&mut self, request: CbzReadingRequest) {
+        if let Some(manga_page) = self.manga_page.as_mut() {
+            manga_page.clean_up();
+            self.manga_page = None;
+        }
+
+        self.home_page.clean_up();
+        self.feed_page.clean_up();
+
+        if let Some(mut cbz_reader) = self.cbz_reader_page.take() {
+            cbz_reader.clean_up();
+        }
+
+        self.current_tab = SelectedPage::CbzReaderTab;
+
+        let cbz_reader = CbzReader::new(request, self.picker).with_global_sender(self.global_event_tx.clone());
+
+        self.cbz_reader_page = Some(cbz_reader);
+    }
+
     pub async fn listen_to_event(&mut self) {
         if let Some(event) = self.global_event_rx.recv().await {
             self.handle_events(event.clone());
@@ -435,6 +503,14 @@ where
                 },
                 SelectedPage::Feed => {
                     self.feed_page.handle_events(event);
+                },
+                SelectedPage::Library => {
+                    self.library_page.handle_events(event);
+                },
+                SelectedPage::CbzReaderTab => {
+                    if let Some(cbz_reader) = self.cbz_reader_page.as_mut() {
+                        cbz_reader.handle_events(event);
+                    }
                 },
             };
         }
@@ -473,6 +549,18 @@ where
             SelectedPage::Feed => {
                 if let Ok(feed_event) = self.feed_page.local_action_rx.try_recv() {
                     self.feed_page.update(feed_event);
+                }
+            },
+            SelectedPage::Library => {
+                if let Ok(library_action) = self.library_page.local_action_rx.try_recv() {
+                    self.library_page.update(library_action);
+                }
+            },
+            SelectedPage::CbzReaderTab => {
+                if let Some(cbz_reader) = self.cbz_reader_page.as_mut()
+                    && let Ok(reader_action) = cbz_reader.local_action_rx.try_recv()
+                {
+                    cbz_reader.update(reader_action);
                 }
             },
         };
@@ -562,6 +650,37 @@ mod tests {
         tick(&mut app);
 
         assert_eq!(app.current_tab, SelectedPage::Feed);
+    }
+
+    #[test]
+    fn can_go_to_library_by_pressing_d() {
+        let mut app: App<MockMangaPageProvider, TrackerTest> =
+            App::new(MockMangaPageProvider::new(), None, None, MockFiltersHandler::new(MockFilterState {}), MockWidgetFilter {});
+
+        press_key(&mut app, KeyCode::Char('d'));
+
+        tick(&mut app);
+
+        assert_eq!(app.current_tab, SelectedPage::Library);
+    }
+
+    #[test]
+    fn opens_cbz_reader_when_reading_a_downloaded_chapter() {
+        let mut app: App<MockMangaPageProvider, TrackerTest> =
+            App::new(MockMangaPageProvider::new(), None, None, MockFiltersHandler::new(MockFilterState {}), MockWidgetFilter {});
+
+        app.global_event_tx
+            .send(Events::ReadCbzChapter(CbzReadingRequest {
+                group_name: "Test".to_string(),
+                chapters: Vec::new(),
+                chapter_index: 0,
+            }))
+            .ok();
+
+        tick(&mut app);
+
+        assert_eq!(app.current_tab, SelectedPage::CbzReaderTab);
+        assert!(app.cbz_reader_page.is_some());
     }
 
     #[test]
