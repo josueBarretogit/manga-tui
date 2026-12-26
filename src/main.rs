@@ -75,12 +75,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli_args = CliArgs::parse();
 
     let manga_provider_cli = cli_args.manga_provider;
+    let start_in_library = cli_args.library;
 
     cli_args.proccess_args().await?;
 
     let config = MangaTuiConfig::get();
 
-    if config.check_new_updates {
+    if config.check_new_updates && !start_in_library {
         let notifier = ReleaseNotifier::new(GITHUB_URL.parse().unwrap());
 
         if let Err(e) = notifier.check_new_releases(&logger).await {
@@ -136,21 +137,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 MangadexClient::new(API_URL_BASE.parse().unwrap(), COVER_IMG_URL_BASE.parse().unwrap(), cache_provider)
                     .with_image_quality(config.image_quality);
 
-            logger.inform("Checking mangadex status...");
+            if start_in_library {
+                logger.inform("Opening downloaded manga library");
+            } else {
+                logger.inform("Checking mangadex status...");
 
-            let mangadex_status = mangadex_client.check_status().await;
+                let mangadex_status = mangadex_client.check_status().await;
 
-            match mangadex_status {
-                Ok(response) => {
-                    if response.status() != StatusCode::OK {
-                        logger.warn("Mangadex appears to be in maintenance, please come back later");
-                        exit(0)
-                    }
-                },
-                Err(e) => {
-                    logger.error(format!("Some error ocurred, more details : {e}").into());
-                    exit(1)
-                },
+                match mangadex_status {
+                    Ok(response) => {
+                        if response.status() != StatusCode::OK {
+                            logger.warn("Mangadex appears to be in maintenance, please come back later");
+                            exit(0)
+                        }
+                    },
+                    Err(e) => {
+                        logger.error(format!("Some error ocurred, more details : {e}").into());
+                        exit(1)
+                    },
+                }
             }
 
             run_app(
@@ -159,30 +164,37 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 anilist_client,
                 MangadexFilterProvider::from(get_cached_filters()),
                 MangadexFilterWidget::new(),
+                start_in_library,
             )
             .await?;
         },
         MangaProviders::Weebcentral => {
             logger.inform("Using Weeb central as manga provider");
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            if !start_in_library {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
             run_app(
                 ratatui::init(),
                 WeebcentralProvider::new(WEEBCENTRAL_BASE_URL.parse().unwrap(), cache_provider),
                 anilist_client,
                 WeebcentralFiltersProvider::new(WeebcentralFilterState::default()),
                 WeebcentralFilterWidget::new(),
+                start_in_library,
             )
             .await?;
         },
         MangaProviders::Mangapill => {
             logger.inform("Using MangaPill as manga provider");
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            if !start_in_library {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
             run_app(
                 ratatui::init(),
                 MangaPillProvider::init(cache_provider),
                 anilist_client,
                 MangaPillFiltersProvider::new(backend::manga_provider::mangapill::filter_state::MangaPillFilterState::default()),
                 MangaPillFilterWidget::new(),
+                start_in_library,
             )
             .await?;
         },

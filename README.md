@@ -65,6 +65,9 @@ so if any one goes down you can still use manga-tui
 
 <https://github.com/user-attachments/assets/26ad493f-633c-41fc-9d09-49b316118923>
 
+- Read downloaded `.cbz` comics natively in the terminal, even offline, with the built-in **Downloads** library
+  (auto-scans your downloads folder, groups chapters by manga folder and orders them naturally)
+
 ### Join the [discord](https://discord.gg/SeqsWUCpVx) server for further help, feature requests or to chat with contributors
 
 ## Dependencies
@@ -216,6 +219,13 @@ default_manga_provider = "mangadex"
 # default: true
 track_reading_history = true
 
+# Directory where downloaded manga (.cbz files) are stored and read from
+# leave it as an empty string "" to use the default `mangaDownloads` directory inside the manga-tui data directory
+# supports paths starting with `~` for your home directory, example: "~/comics"
+# values: path
+# default: ""
+downloads_dir = ""
+
 # Anilist-related config, if you want `manga-tui` to read your anilist credentials from this file then place them here
 [anilist]
 # Your client id from your anilist account
@@ -254,6 +264,48 @@ If you want to change the location of this directory you can set the environment
 ```shell
 export MANGA_TUI_DATA_DIR="/home/user/Desktop/mangas"
 ```
+
+## Reading downloaded `.cbz` files
+
+Downloaded `.cbz` chapters can be read natively without using a manga provider or an internet connection.
+
+By default `manga-tui` looks in the `mangaDownloads` directory inside the data directory, but you can point it to
+any folder with the `downloads_dir` option in `config.toml` (a leading `~` is expanded to your home directory):
+
+```toml
+downloads_dir = "~/comics"
+```
+
+Open the **Downloads** tab from the app with `<d>` or `<F4>`, or launch straight into it (works offline) with:
+
+```shell
+manga-tui --library
+
+# or
+
+manga-tui -l
+```
+
+The downloads folder is scanned automatically and `.cbz` files are grouped by the folder they are in. This matches
+the layout manga-tui uses when downloading (`<downloads_dir>/<manga title manga id>/<language>/<chapter>.cbz`).
+Trailing manga/chapter IDs (UUIDs and ULIDs) appended to downloaded names are hidden, and folders that resolve to the
+same manga title (for example the same manga downloaded from two different providers) are merged into one group:
+
+- **Manga panel** (left): every manga found in the downloads directory. `.cbz` files placed directly in the
+  downloads directory are grouped under `Ungrouped`.
+- **Chapters panel** (right): the chapters of the selected manga, sorted naturally (`Ch 2` before `Ch 10`).
+
+| Key | Action |
+| --- | --- |
+| `<j>` / `<k>` or arrows | Move selection in the active panel |
+| `<Tab>` / `<h>` / `<l>` | Switch between the manga and chapters panels |
+| `<Enter>` | Move to the chapters panel, then open the selected `.cbz` |
+| `<r>` | Rescan the downloads folder |
+| `<d>` / `<F4>` | Open the Downloads library from any other tab |
+| `<Backspace>` / `<Esc>` | Leave the reader and return to the library |
+
+Inside the CBZ reader use `<j>`/`<k>` to change pages, `<w>`/`<b>` to go to the next/previous chapter and `<r>` to
+reload the current page.
 
 > [!NOTE]
 > Mangadex-only feature
